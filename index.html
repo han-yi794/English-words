@@ -1165,9 +1165,19 @@ function bubble(pitch, opt){
 const SCALE = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51, 1567.98, 1760.00];
 
 const SFX = {
+  _hitAt: 0,
+  _wrongAt: 0,
   hit(combo){
+    const now = performance.now();
+    const overlap = now - this._hitAt < 55;
+    this._hitAt = now;
     const i = Math.min(Math.max(combo - 1, 0), SCALE.length - 1);
     const p = SCALE[i];
+    if(overlap){
+      // 多人几乎同时命中：只留一记短泡，避免短时间堆叠过多 WebAudio 节点
+      bubble(p, { vol: 0.1, len: 0.075 });
+      return;
+    }
     bubble(p, { vol: 0.22 });
     // 双泡：小气泡跟着弹一下，更俏皮
     bubble(p * 1.5, { delay: 0.055, vol: 0.09, len: 0.075 });
@@ -1177,7 +1187,13 @@ const SFX = {
       bubble(p * 2.5, { delay: 0.155, vol: 0.035, len: 0.06 });
     }
   },
-  wrong(){ beep(190, 0.16, 'triangle', 0.11, 110); setTimeout(()=>beep(140,0.14,'sine',0.08,95), 70); },
+  wrong(){
+    const now = performance.now();
+    if(now - this._wrongAt < 70) return;
+    this._wrongAt = now;
+    beep(190, 0.16, 'triangle', 0.11, 110);
+    setTimeout(()=>beep(140,0.14,'sine',0.08,95), 70);
+  },
   tick(){ beep(1000, 0.04, 'sine', 0.05); },
   go(){
     [0, 90, 180].forEach((d,k)=>bubble(SCALE[k*2], { vol: 0.20, delay: d/1000 }));
@@ -1650,7 +1666,7 @@ function buildDOM(){
         <div class="avatar">${p.avatar}</div>
         <div style="min-width:0">
           <div class="pname">${CFG.names[i]}</div>
-          <div class="psub"><kbd style="background:rgba(255,255,255,.16);border-radius:4px;padding:0 4px">${p.key}</kbd> 顺手 · 消词</div>
+          <div class="psub"><kbd style="background:rgba(255,255,255,.16);border-radius:4px;padding:0 4px">${p.key}</kbd> <span class="pmeta"></span></div>
         </div>
         <div class="score"><b>0</b><i>SCORE</i></div>
       </div>
@@ -1661,6 +1677,16 @@ function buildDOM(){
       <div class="idleCover"></div>`;
     lanesEl.appendChild(lane);
     laneEls.push(lane);
+    lane._ui = {
+      score: lane.querySelector('.score b'),
+      pbar: lane.querySelector('.pbar i'),
+      meta: lane.querySelector('.pmeta'),
+      timer: lane.querySelector('.timer'),
+      timerI: lane.querySelector('.timer i'),
+      timerEm: lane.querySelector('.timer em'),
+      combo: lane.querySelector('.comboBox'),
+      idle: lane.querySelector('.idleCover')
+    };
   });
 }
 
@@ -1668,26 +1694,127 @@ function buildDOM(){
    发牌：每栏独立牌面（同一个词不会在栏内出现两次英/中混淆）
    ============================================================ */
 
-/* —— 方块文字自适应：按教材原文完整显示，必要时缩小字号避免裁切 —— */
-function fitTile(el){
-  if(!el) return;
-  el.style.fontSize = '';
-  let size = parseFloat(getComputedStyle(el).fontSize) || 14;
-  const minSize = 7;
-  let guard = 80;
-  while((el.scrollWidth > el.clientWidth + 0.5 || el.scrollHeight > el.clientHeight + 0.5) && size > minSize && guard-- > 0){
-    size = Math.max(minSize, size - 0.5);
-    el.style.fontSize = size + 'px';
+/* —— 方块文字自适应（优化版）：按词条+方块尺寸缓存字号，批量读写避免连续强制布局 —— */
+const WM_FIT_MIN = 7;
+let __wmFitEpoch = 0;
+const __wmFitCache = new Map();
+function prefersReducedMotion(){
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+function __wmFitKey(type, base, cw, ch, text){
+  return type + '|' + base.toFixed(2) + '|' + cw + 'x' + ch + '|' + text;
+}
+function __wmFitApply(el, text, size){
+  el.style.fontSize = size + 'px';
+  el.__wmFit = { epoch: __wmFitEpoch, text: text, size: size };
+}
+function __wmFitDims(el){
+  const d = el.__wmDims;
+  return (d && d.epoch === __wmFitEpoch) ? d : null;
+}
+function fitBatch(list){
+  if(!list || !list.length) return;
+  const tiles = [];
+  for(let i=0;i<list.length;i++){
+    const el = list[i];
+    if(el && el.dataset.on === '1' && el.textContent) tiles.push(el);
+  }
+  if(!tiles.length) return;
+  const need = [];
+  for(let i=0;i<tiles.length;i++){
+    const el = tiles[i];
+    const text = el.textContent;
+    const f = el.__wmFit;
+    if(f && f.epoch === __wmFitEpoch && f.text === text){
+      el.style.fontSize = f.size + 'px';
+      continue;
+    }
+    const d = __wmFitDims(el);
+    if(d){
+      const type = el.classList.contains('cn') ? 'cn' : 'en';
+      const hit = __wmFitCache.get(__wmFitKey(type, d.base, d.cw, d.ch, text));
+      if(hit != null){ __wmFitApply(el, text, hit); continue; }
+    }
+    el.style.fontSize = '';
+    need.push(el);
+  }
+  if(!need.length) return;
+
+  // 读阶段：一次性读取基础字号与溢出尺寸（仅触发一次布局）
+  const info = [];
+  for(let i=0;i<need.length;i++){
+    const el = need[i];
+    const cs = getComputedStyle(el);
+    const base = parseFloat(cs.fontSize) || 14;
+    const cw = el.clientWidth, ch = el.clientHeight;
+    const text = el.textContent;
+    const type = el.classList.contains('cn') ? 'cn' : 'en';
+    el.__wmDims = { epoch: __wmFitEpoch, base: base, cw: cw, ch: ch };
+    info.push({ el: el, text: text, base: base, cw: cw, ch: ch,
+      sw: el.scrollWidth, sh: el.scrollHeight,
+      key: __wmFitKey(type, base, cw, ch, text) });
+  }
+  const pending = [];
+  for(let i=0;i<info.length;i++){
+    const it = info[i];
+    const hit = __wmFitCache.get(it.key);
+    if(hit != null){ __wmFitApply(it.el, it.text, hit); continue; }
+    if(it.sw <= it.cw + 0.5 && it.sh <= it.ch + 0.5){
+      // 基础字号已经放得下：直接缓存，不再触发后续校验布局
+      __wmFitCache.set(it.key, it.base);
+      __wmFitApply(it.el, it.text, it.base);
+      continue;
+    }
+    pending.push(it);
+  }
+  if(!pending.length) return;
+
+  // 估算字号：按宽/高溢出比例一次估算（文字换行时高度近似随字号平方变化）
+  for(let i=0;i<pending.length;i++){
+    const it = pending[i];
+    let size = it.base;
+    if(it.sw > it.cw + 0.5 || it.sh > it.ch + 0.5){
+      const rw = it.sw > 0 ? it.cw / it.sw : 1;
+      const rh = it.sh > 0 ? Math.sqrt(it.ch / it.sh) : 1;
+      size = Math.max(WM_FIT_MIN, it.base * Math.min(rw, rh) * 0.97);
+    }
+    it.size = Math.round(size * 10) / 10;
+    it.el.style.fontSize = it.size + 'px';
+  }
+
+  // 校验阶段：最多再补两轮批量测量（每轮只读一次布局）
+  let again = pending;
+  for(let pass=0; pass<2; pass++){
+    const next = [];
+    for(let i=0;i<again.length;i++){
+      const it = again[i];
+      const ow = it.el.scrollWidth - it.el.clientWidth;
+      const oh = it.el.scrollHeight - it.el.clientHeight;
+      if(ow > 0.5 || oh > 0.5){
+        const rw = it.el.scrollWidth > 0 ? it.el.clientWidth / it.el.scrollWidth : 1;
+        const rh = it.el.scrollHeight > 0 ? Math.sqrt(it.el.clientHeight / it.el.scrollHeight) : 1;
+        const ns = Math.max(WM_FIT_MIN, Math.round(it.size * Math.min(rw, rh) * (pass === 0 ? 0.95 : 0.93) * 10) / 10);
+        if(ns < it.size - 0.05){
+          it.size = ns;
+          it.el.style.fontSize = ns + 'px';
+          next.push(it);
+        }
+      }
+    }
+    again = next;
+    if(!again.length) break;
+  }
+
+  for(let i=0;i<pending.length;i++){
+    const it = pending[i];
+    __wmFitCache.set(it.key, it.size);
+    __wmFitApply(it.el, it.text, it.size);
   }
 }
-function fitTiles(root){
-  if(!root) return;
-  root.querySelectorAll('.tile').forEach(t=>{ if(t.dataset.on === '1') fitTile(t); });
-}
-function fitAllTiles(){
-  document.querySelectorAll('.grid').forEach(fitTiles);
-}
-
+function fitTile(el){ fitBatch([el]); }
+function fitTiles(root){ if(!root) return; fitBatch(root.querySelectorAll('.tile')); }
+function fitAllTiles(){ document.querySelectorAll('.grid').forEach(fitTiles); }
+function resetFitCache(){ __wmFitEpoch++; __wmFitCache.clear(); }
 function dealLane(i){
   const lane = laneEls[i];
   const grid = lane.querySelector('.grid');
@@ -1760,7 +1887,6 @@ function refillPair(i, pid){
   eEn.dataset.type = 'en'; eCn.dataset.type = 'cn';
   eEn.dataset.on = eCn.dataset.on = '1';
   eEn.textContent = w.en; eCn.textContent = w.cn;
-  fitTile(eEn); fitTile(eCn);
   [eEn,eCn].forEach((x,k)=>{
     x.style.animation = 'none';
     x.style.transition = 'none';
@@ -1772,6 +1898,7 @@ function refillPair(i, pid){
       setTimeout(()=>{ x.style.transition = 'none'; x.style.transform = ''; }, 240);
     }, 30 + k*60);
   });
+  return [eEn, eCn];
 }
 
 /* ============================================================
@@ -1783,61 +1910,58 @@ function refillPair(i, pid){
 function flipMove(grid, mutate, dur){
   dur = dur || 340;
   const tiles = [...grid.querySelectorAll('.tile')];
-  // 1) 记录旧位置
   const first = new Map();
-  tiles.forEach(el=>{
+  // 1) 批量读取旧位置
+  for(let i=0;i<tiles.length;i++){
+    const el = tiles[i];
     const r = el.getBoundingClientRect();
     first.set(el, {x:r.left, y:r.top});
-  });
-  // 2) 改结构
+  }
+  // 2) 改结构 / 内容
   mutate();
-  // 3) 从旧位置滑到新位置
-  [...grid.querySelectorAll('.tile')].forEach(el=>{
+  if(!dur || prefersReducedMotion()) return;
+  // 3) 批量读取新位置（读阶段结束前不写动画）
+  const moves = [];
+  const after = grid.querySelectorAll('.tile');
+  for(let i=0;i<after.length;i++){
+    const el = after[i];
     const f = first.get(el);
-    if(!f) return;
+    if(!f) continue;
     const r = el.getBoundingClientRect();
     const dx = f.x - r.left, dy = f.y - r.top;
-    if(Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-    el.animate(
-      [{transform:`translate(${dx}px,${dy}px)`}, {transform:'translate(0,0)'}],
+    if(Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+    moves.push({el:el, dx:dx, dy:dy});
+  }
+  // 4) 统一启动动画
+  for(let i=0;i<moves.length;i++){
+    const m = moves[i];
+    m.el.animate(
+      [{transform:`translate(${m.dx}px,${m.dy}px)`}, {transform:'translate(0,0)'}],
       {duration:dur, easing:'cubic-bezier(.22,.9,.28,1)', fill:'none'}
     );
-    el.classList.add('moving');
-    setTimeout(()=>el.classList.remove('moving'), dur);
-  });
+  }
 }
 
 /* 只换位置不换词：把活着的方块重新排进空槽 */
 function reshuffleSlots(grid, strength){
-  // 学生已经点选了一个方块：它是"锚点"，词和位置都不动，
-  // 否则洗牌后他手里的英文会突然换成别的词，直接判错，体验很差
   const anchor = grid.querySelector('.tile.sel');
-  const used = [...grid.querySelectorAll('.tile')].filter(el=>el.dataset.on === '1' && el !== anchor);
-  if(used.length < 2) return;
-  // 把"内容"打乱后按顺序写回这些仍有牌的格子 → 视觉上所有砖块都换了位置
-  const content = shuffle(used.map(el=>({
-    type: el.dataset.type, en: el.dataset.en, cn: el.dataset.cn, pid: el.dataset.pid
-  })));
-  // 配对关系重编号：防止"我看出来这两张是一对"
-  if(SHUFFLE[CFG.smode] && SHUFFLE[CFG.smode].repid){
-    const map = new Map();
-    content.forEach(c=>{
-      if(!map.has(c.pid)) map.set(c.pid, 'r' + Math.random().toString(36).slice(2,7));
-      c.pid = map.get(c.pid);
-    });
+  const kids = [...grid.children];
+  const positions = [];
+  const movable = [];
+  for(let i=0;i<kids.length;i++){
+    const el = kids[i];
+    if(el.classList.contains('tile') && el.dataset.on === '1' && el !== anchor){
+      positions.push(i);
+      movable.push(el);
+    }
   }
+  if(movable.length < 2) return;
+  shuffle(movable);
+  // 直接重排节点位置：方块文字、配对关系、字号缓存都随节点保留，不用整栏重写文字和样式
   flipMove(grid, ()=>{
-    used.forEach((el,k)=>{
-      const c = content[k];
-      if(!c) return;
-      el.dataset.type = c.type;
-      el.dataset.en = c.en;
-      el.dataset.cn = c.cn;
-      el.dataset.pid = c.pid;
-      el.className = 'tile ' + c.type + (el.classList.contains('sel') ? ' sel' : '');
-      el.style.opacity = 1; el.style.transform = '';
-      el.textContent = c.type === 'en' ? c.en : c.cn;
-    });
+    const next = kids.slice();
+    for(let k=0;k<positions.length;k++) next[positions[k]] = movable[k];
+    grid.replaceChildren(...next);
   }, 360);
 }
 
@@ -1885,11 +2009,14 @@ function redealLane(grid, i){
       el.textContent = c.type === 'en' ? c.en : c.cn;
     });
   }, 300);
+  fitBatch(live);
   // 新牌冒出来的一瞬间给一点缩放，强调"不是原来那批了"
-  live.forEach((el,k)=>{
-    el.animate([{transform:'scale(.86)'},{transform:'scale(1)'}],
-      {duration:260, delay:k*14, easing:'cubic-bezier(.34,1.56,.64,1)'});
-  });
+  if(!prefersReducedMotion()){
+    live.forEach((el,k)=>{
+      el.animate([{transform:'scale(.86)'},{transform:'scale(1)'}],
+        {duration:260, delay:k*14, easing:'cubic-bezier(.34,1.56,.64,1)'});
+    });
+  }
 }
 
 /* 统一入口：配对成功后调用 */
@@ -1901,6 +2028,107 @@ function afterMatch(i){
   if(!SHUFFLE[mode]) return;
   if(SHUFFLE[mode].redeal){ redealLane(grid, i); return; }
   reshuffleSlots(grid, SHUFFLE[mode].swap);
+}
+
+
+/* —— 多人同时配对：补牌与洗牌合并到同一帧批量执行 —— */
+const __wmResolveQueue = [];
+let __wmResolveScheduled = false;
+function __wmQueueRefill(i){
+  __wmResolveQueue.push(i);
+  if(__wmResolveScheduled) return;
+  __wmResolveScheduled = true;
+  requestAnimationFrame(__wmFlushResolves);
+}
+function __wmPlanShuffle(grid){
+  const anchor = grid.querySelector('.tile.sel');
+  const kids = [...grid.children];
+  const positions = [];
+  const movable = [];
+  for(let k=0;k<kids.length;k++){
+    const el = kids[k];
+    if(el.classList.contains('tile') && el.dataset.on === '1' && el !== anchor){
+      positions.push(k);
+      movable.push(el);
+    }
+  }
+  if(movable.length < 2) return null;
+  shuffle(movable);
+  const next = kids.slice();
+  for(let k=0;k<positions.length;k++) next[positions[k]] = movable[k];
+  return { grid: grid, next: next };
+}
+function __wmApplyShuffles(plans, dur){
+  if(!plans.length) return;
+  // 1) 读阶段：一次性读取所有栏位的旧位置
+  const first = new Map();
+  for(let p=0;p<plans.length;p++){
+    const tiles = plans[p].grid.querySelectorAll('.tile');
+    for(let k=0;k<tiles.length;k++){
+      const el = tiles[k];
+      const r = el.getBoundingClientRect();
+      first.set(el, {x:r.left, y:r.top});
+    }
+  }
+  // 2) 统一换位
+  for(let p=0;p<plans.length;p++) plans[p].grid.replaceChildren(...plans[p].next);
+  if(!dur || prefersReducedMotion()) return;
+  // 3) 读阶段：统一读取新位置
+  const moves = [];
+  for(let p=0;p<plans.length;p++){
+    const tiles = plans[p].grid.querySelectorAll('.tile');
+    for(let k=0;k<tiles.length;k++){
+      const el = tiles[k];
+      const f = first.get(el);
+      if(!f) continue;
+      const r = el.getBoundingClientRect();
+      const dx = f.x - r.left, dy = f.y - r.top;
+      if(Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      moves.push({el:el, dx:dx, dy:dy});
+    }
+  }
+  // 4) 写阶段：统一启动动画
+  for(let k=0;k<moves.length;k++){
+    const m = moves[k];
+    m.el.animate(
+      [{transform:`translate(${m.dx}px,${m.dy}px)`}, {transform:'translate(0,0)'}],
+      {duration:dur, easing:'cubic-bezier(.22,.9,.28,1)', fill:'none'}
+    );
+  }
+}
+function __wmShuffleLanes(lanes){
+  const mode = CFG.smode || 'full';
+  if(!SHUFFLE[mode]) return;
+  if(SHUFFLE[mode].redeal){
+    for(let k=0;k<lanes.length;k++) afterMatch(lanes[k]);
+    return;
+  }
+  const plans = [];
+  for(let k=0;k<lanes.length;k++){
+    const lane = laneEls[lanes[k]];
+    const grid = lane && lane.querySelector('.grid');
+    if(!grid) continue;
+    const plan = __wmPlanShuffle(grid);
+    if(plan) plans.push(plan);
+  }
+  __wmApplyShuffles(plans, 360);
+}
+function __wmFlushResolves(){
+  __wmResolveScheduled = false;
+  if(!__wmResolveQueue.length) return;
+  const list = __wmResolveQueue.splice(0, __wmResolveQueue.length);
+  if(!G || !G.running || G.over) return;
+  const newTiles = [];
+  const lanes = [];
+  const seen = new Set();
+  for(let k=0;k<list.length;k++){
+    const i = list[k];
+    if(!seen.has(i)){ seen.add(i); lanes.push(i); }
+    const pair = refillPair(i);
+    if(pair) newTiles.push(pair[0], pair[1]);
+  }
+  if(newTiles.length) fitBatch(newTiles);
+  __wmShuffleLanes(lanes);
 }
 
 /* ============================================================
@@ -1971,9 +2199,8 @@ function hit(i, a, b){
   if(LEVELS[CFG.level].refill){
     setTimeout(()=>{
       if(!G || !G.running || G.over) return;
-      refillPair(i, a.dataset.pid);
-      // 新牌落位的同时把全栏重排，学生上一眼记住的位置全部作废
-      afterMatch(i);
+      // 多人几乎同时配对时，合并到同一帧批量补牌与洗牌
+      __wmQueueRefill(i);
     }, 340);
   } else {
     // 轻松模式：消完即清栏，算一次通关；没清完也要洗牌
@@ -1985,7 +2212,7 @@ function hit(i, a, b){
       setTimeout(()=>{ if(G && G.running && !G.over) afterMatch(i); }, 340);
     }
   }
-  updateHUD();
+  updateHUD(i);
 }
 
 function miss(i, a, b){
@@ -1999,10 +2226,9 @@ function miss(i, a, b){
   a.classList.remove('sel');
   // 短暂锁定，防止盲点乱按
   L.selEl = null; L.sel = null;
-  lane.classList.remove('lead');
   floatText(lane, pen ? '-'+pen+' ✗' : '✗', b);
   hideCombo(lane);
-  updateHUD();
+  updateHUD(i);
 }
 
 function floatText(lane, txt, refEl){
@@ -2016,57 +2242,76 @@ function floatText(lane, txt, refEl){
   setTimeout(()=>f.remove(), 1000);
 }
 function showCombo(lane, n, i){
-  const box = lane.querySelector('.comboBox');
+  const box = (lane._ui && lane._ui.combo) || lane.querySelector('.comboBox');
   box.textContent = `COMBO ×${n}`;
   box.classList.remove('on'); void box.offsetWidth; box.classList.add('on');
   if(n === 5) SFX.join();
   clearTimeout(lane._comboT);
   lane._comboT = setTimeout(()=>hideCombo(lane), 2200);
 }
-function hideCombo(lane){ lane.querySelector('.comboBox').classList.remove('on'); }
+function hideCombo(lane){ const box = (lane._ui && lane._ui.combo) || lane.querySelector('.comboBox'); if(box) box.classList.remove('on'); }
 
 /* ============================================================
    HUD 更新
    ============================================================ */
-function updateHUD(){
+function updateLaneHud(i){
+  const lane = laneEls[i], ui = lane && lane._ui, L = G.lanes[i];
+  if(!ui || !L) return;
+  const scoreTxt = String(G.scores[i]);
+  if(ui.score.textContent !== scoreTxt) ui.score.textContent = scoreTxt;
+  const prog = Math.round(Math.min(100, (G.cleared[i] / Math.max(6, G.target[i] || 12)) * 100) * 10) / 10;
+  const progTxt = prog + '%';
+  if(ui._prog !== progTxt){ ui._prog = progTxt; ui.pbar.style.width = progTxt; }
+  const n = L.usedWords ? L.usedWords.size : 0;
+  const cyc = L.cycles ? ` · 第${L.cycles + 1}轮` : '';
+  const txt = `消 ${G.cleared[i]} · 词库 ${n}/${WORDS.length}${cyc}`;
+  if(ui.meta.textContent !== txt) ui.meta.textContent = txt;
+}
+function updateHUD(only){
   if(!G) return;
-  let best = -1, bestScore = -1;
-  G.scores.forEach((s,i)=>{ if(s > bestScore){ bestScore = s; best = i; } });
-  laneEls.forEach((lane,i)=>{
-    lane.querySelector('.score b').textContent = G.scores[i];
-    const L = G.lanes[i];
-    // 进度条 = 本栏已消对数对目标（标准模式用时间内的清除量估计，简单用得分节奏）
-    const prog = Math.min(100, (G.cleared[i] / Math.max(6, G.target[i])) * 100);
-    lane.querySelector('.pbar i').style.width = prog + '%';
-    // 词库进度：本栏已出现过多少词 / 单元总词数（词刷完会自动循环，不会没牌）
-    const sub = lane.querySelector('.psub');
-    if(sub){
-      const n = L.usedWords ? L.usedWords.size : 0;
-      const cyc = L.cycles ? ` · 第${L.cycles + 1}轮` : '';
-      sub.innerHTML = `<kbd style="background:rgba(255,255,255,.16);border-radius:4px;padding:0 4px">${PLAYERS[i].key}</kbd> 消 ${G.cleared[i]} · 词库 ${n}/${WORDS.length}${cyc}`;
-    }
-    lane.classList.toggle('lead', G.running && i === best && bestScore > 0);
-    lane.classList.toggle('dead', false);
-  });
+  const n = laneEls.length;
+  let best = -1, bestScore = 0;
+  for(let i=0;i<n;i++){
+    if(G.scores[i] > bestScore){ bestScore = G.scores[i]; best = i; }
+  }
+  if(only == null){
+    for(let i=0;i<n;i++) updateLaneHud(i);
+  } else if(only >= 0 && only < n){
+    updateLaneHud(only);
+  }
+  const lead = (G.running && best >= 0 && bestScore > 0) ? best : -1;
+  if(G._lead !== lead){
+    G._lead = lead;
+    for(let i=0;i<n;i++) laneEls[i].classList.toggle('lead', i === lead);
+  }
 }
 
-/* 计时条 */
+/* 计时条：缓存引用，仅在数值变化时写入 */
+const __wmHud = { clock: null, clockTxt: null };
 function updateTimers(){
   if(!G) return;
   const total = G.total * 1000;
   const left = Math.max(0, G.endAt - performance.now());
-  laneEls.forEach((lane,i)=>{
-    const t = lane.querySelector('.timer');
-    const pct = Math.max(0, left/total*100);
-    t.querySelector('i').style.width = pct + '%';
-    t.classList.toggle('low', left < 15000);
-    const L = G.lanes[i];
-    t.querySelector('em').textContent = L.combo >= 2 ? `×${L.combo}` : Math.ceil(left/1000)+'s';
-  });
-  const s = Math.ceil(left/1000);
-  $('#clockTxt').textContent = String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0');
-  $('#clock').classList.toggle('low', left < 15000);
-  if(left <= 10000 && s !== G.lastTickSec){ G.lastTickSec = s; if(s>0) SFX.tick(); }
+  const pct = Math.max(0, left / total * 100);
+  const low = left < 15000;
+  const s = Math.ceil(left / 1000);
+  const secTxt = s + 's';
+  for(let i=0;i<laneEls.length;i++){
+    const ui = laneEls[i]._ui;
+    if(!ui) continue;
+    // 0.2% 精度足够，减少无意义的样式写入
+    const pctStr = (Math.round(pct * 5) / 5) + '%';
+    if(ui._pct !== pctStr){ ui._pct = pctStr; ui.timerI.style.width = pctStr; }
+    if(ui._low !== low){ ui._low = low; ui.timer.classList.toggle('low', low); }
+    const em = G.lanes[i].combo >= 2 ? `×${G.lanes[i].combo}` : secTxt;
+    if(ui._em !== em){ ui._em = em; ui.timerEm.textContent = em; }
+  }
+  const clockTxtEl = __wmHud.clockTxt || (__wmHud.clockTxt = $('#clockTxt'));
+  const clockEl = __wmHud.clock || (__wmHud.clock = $('#clock'));
+  const txt = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  if(G._clockTxt !== txt){ G._clockTxt = txt; clockTxtEl.textContent = txt; }
+  if(G._clockLow !== low){ G._clockLow = low; clockEl.classList.toggle('low', low); }
+  if(left <= 10000 && s !== G.lastTickSec){ G.lastTickSec = s; if(s > 0) SFX.tick(); }
   if(left <= 0) endGame();
 }
 
@@ -2381,7 +2626,7 @@ document.addEventListener('contextmenu', e=>e.preventDefault());
 /* ============================================================
    启动
    ============================================================ */
-window.addEventListener('resize', ()=>{ clearTimeout(window.__wmFitT); window.__wmFitT = setTimeout(fitAllTiles, 80); });
+window.addEventListener('resize', ()=>{ clearTimeout(window.__wmFitT); window.__wmFitT = setTimeout(()=>{ resetFitCache(); fitAllTiles(); }, 80); });
 buildSetup();
 resetGame();
 $('#toast').textContent = `当前 ${NUM_CN[PN()]}对战 · 点「设置」可改人数和选手名字，再点「开始」开战`;
