@@ -1,6 +1,6 @@
-# 高中英语单词朗读
+# 高中英语单词朗读 · 单词消消乐
 
-人教版高中英语七册课本、三十六个单元的单词朗读视频索引。选一册、选一个单元，直接跳到 B 站对应的分 P，不用在播放列表里翻。
+人教版高中英语七册课本、三十六个单元的单词朗读视频索引。选一册、选一个单元，直接跳到 B 站对应的分 P，不用在播放列表里翻。目录里每个单元还带有「消消乐」入口，点开即可玩该单元的单词配对游戏。
 
 在线地址：<https://han-yi794.github.io/English-words/>
 
@@ -9,17 +9,21 @@
 - 必修 第一至三册，选择性必修 第一至四册，共 7 册
 - 每册 5 个单元（必修一另有 Welcome Unit），共 36 段视频
 - 每条列出单元号、单元主题和视频时长
+- 36 个单元各有一局「单词消消乐」：2–4 人对战、四栏 PK，支持设置、音效/音乐、键盘（Q/P/V/M）与全屏
+- 消消乐词库来自人教版高中英语全 7 册单词表（2019 新版，36 单元共 2623 条词条，含单词与短语）；方块直接显示教材原文释义
 
 ## 使用
 
 打开页面后点课本封面，或点下方目录里的册名，再点单元即可。页面会记住上次选的是哪一册，下次打开直接停在那册。
 
-也可以直接把 `index.html` 拖进浏览器，从本地打开；页面不依赖网络上的样式、脚本或字体，只有点单元时才会打开 B 站。
+要玩游戏时，点目录中该单元行右侧的「消消乐」，游戏会以全屏覆盖层打开；游戏内点「← 返回目录」或浏览器后退即可回到目录。也可以直接打开 `index.html#play-1-0` 这样的地址（`play-` 后为册序号 1–7 与单元序号 0–5，例如 `#play-1-1` 是必修第一册 Unit 1）。
+
+也可以直接把 `index.html` 拖进浏览器，从本地打开；页面不依赖网络上的样式、脚本或字体，只有点单元视频链接时才会打开 B 站。消消乐可完全离线运行。
 
 ## 文件
 
 ```text
-index.html          页面本身：样式、脚本、36 条链接都在里面
+index.html          页面本身：样式、脚本、36 条视频链接、消消乐引擎与 36 个单元词库都在里面
 assets/cover-1..7.webp   七册课本封面
 assets/favicon.ico      标签页图标（16 / 32 / 48）
 assets/favicon.svg      标签页图标（矢量）
@@ -28,24 +32,27 @@ assets/apple-touch-icon.png  添加到主屏时的图标（180）
 
 ## 修改链接
 
-每个单元是一条 `<li class="unit">`：
+每个单元是一条 `<li class="unit">`，视频链接与消消乐入口并列：
 
 ```html
-<li class="unit" style="--i:0"><a href="https://www.bilibili.com/video/BV1Ns4y1R7f2/?p=1" target="_blank" rel="noopener"><span class="u-name">Welcome Unit</span><span class="u-theme">开篇单元</span><span class="u-time">4:25</span><span class="u-go" aria-hidden="true">↗</span></a></li>
+<li class="unit" style="--i:0"><a class="unit-link" href="https://www.bilibili.com/video/BV1Ns4y1R7f2/?p=1" target="_blank" rel="noopener"><span class="u-name">Welcome Unit</span><span class="u-theme">开篇单元</span><span class="u-time">4:25</span><span class="u-go" aria-hidden="true">↗</span></a><a class="unit-game" href="#play-1-0" aria-label="打开 必修 第一册 · Welcome Unit 的单词消消乐">消消乐</a></li>
 ```
 
 - `?p=` 后面的数字是 B 站分 P 序号
 - `u-name` 是单元号，`u-theme` 是单元主题，`u-time` 是时长
 - `style="--i:0"` 控制入场动效的先后，按顺序递增即可
+- `href="#play-1-0"` 中第一位是册序号 1–7，第二位是单元序号（Welcome Unit 为 0，其余为 1–5）
 
 换封面时，用同名的 `cover-N.webp` 覆盖 `assets/` 里的文件，页面不用改。
 
 ## 说明
 
-- 单个 HTML 文件，无构建步骤、无外部依赖
+- 单个 HTML 文件，无构建步骤、无外部依赖；消消乐在 `index.html` 内以 `<template>` + 全屏 `iframe srcdoc` 隔离运行，主界面样式与脚本不受影响
 - 切册用单选按钮加 CSS 完成，脚本只负责滚动定位、记住选择、随机选一个单元
-- 系统开启「减少动态效果」时，入场和滚动动效会自动关闭
+- 系统开启「减少动态效果」时，入场和滚动动效会自动关闭；消消乐内同样尊重减少动态效果，并对长释义自动缩放字号
+- 移动端以横屏/大屏优先：窄屏竖屏会提示「横屏或电脑体验更佳」，顶栏与返回目录仍可用
 - 视频版权归原 UP 主与 B 站所有，本页只做索引和跳转
+- 词表数据来源：同工作区的 `人教版高中英语单词表（2019新版）/`（教材原文释义，2026-12-31 修订版，共 2623 条）
 
 ## 许可
 
