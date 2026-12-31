@@ -269,10 +269,11 @@
   .wm-frame{display:block;width:100%;height:100%;border:0;background:#18191b}
   html.wm-open,html.wm-open body{overflow:hidden}
   .random-group{display:flex;flex-wrap:wrap;align-items:center;gap:10px 24px}
-  /* ---------- 专项词库页（主界面第三屏） ---------- */
-  .topics{background:var(--bg);color:var(--ink);padding:clamp(64px,8vw,120px) var(--pad) clamp(72px,9vw,130px)}
+  /* ---------- 专项词库页（主界面第三屏，与第一版各屏一致：整屏一页） ---------- */
+  .topics{min-height:100svh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);padding:clamp(64px,8vw,120px) var(--pad) clamp(72px,9vw,130px)}
   .topics-head{max-width:64ch}
   .topics-note{max-width:52ch;margin-top:16px;color:var(--muted);font-size:var(--s-body)}
+  .topics-more{margin-top:auto;padding-top:clamp(28px,4vw,48px);color:var(--muted);font-size:var(--s-small)}
   .topic-list{margin-top:clamp(32px,4.5vw,56px);border-top:1px solid rgba(239,240,241,.2)}
   .topic-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:clamp(16px,3vw,40px);align-items:center;padding:clamp(22px,3vw,34px) 0;border-bottom:1px solid rgba(239,240,241,.16)}
   .topic-no{font-size:clamp(22px,2.4vw,34px);font-weight:800;line-height:1;letter-spacing:-.03em;color:var(--muted);font-variant-numeric:tabular-nums;align-self:start;padding-top:4px}
@@ -285,7 +286,15 @@
   .topics .unit-game{align-self:center;min-height:48px;padding:0 22px;background:var(--accent);color:var(--accent-ink);border:1px solid var(--accent);font-size:var(--s-body);font-weight:700;letter-spacing:0;transition:background .2s,color .2s,border-color .2s,transform .2s}
   .topics .unit-game:hover,.topics .unit-game:focus-visible{background:var(--ink);color:var(--bg);border-color:var(--ink);transform:translateY(-1px)}
   .topics .unit-game:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+  /* 约 900–1160px 宽度：收紧目录控制栏，保证两个随机入口与页签同一行，不改变目录屏高度 */
+  @media (min-width:901px) and (max-width:1160px){
+    .controls{gap:18px 20px}
+    .tab{padding:12px 10px}
+    .random-group{gap:10px 16px}
+    .random{font-size:16px;gap:6px}
+  }
   @media (max-width:900px){
+    .topics{min-height:0}
     .topic-card{grid-template-columns:auto minmax(0,1fr);align-items:start}
     .topics .unit-game{grid-column:1 / -1;justify-self:start;margin-top:6px}
   }
@@ -621,6 +630,7 @@
         <a class="unit-game" href="#play-read550" aria-label="打开 专项词库 · 攻克阅读完形 550 词 的单词消消乐">开始消消乐</a>
       </li>
     </ol>
+    <p class="topics-more reveal" style="--d:160ms">更多专项正在整理中，会继续加在这一页。</p>
   </section>
 
   <section class="facts" id="source">
