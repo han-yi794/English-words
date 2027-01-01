@@ -269,6 +269,11 @@
   .wm-frame{display:block;width:100%;height:100%;border:0;background:#18191b}
   html.wm-open,html.wm-open body{overflow:hidden}
   .random-group{display:flex;flex-wrap:wrap;align-items:center;gap:10px 24px}
+  /* ---------- 目录屏：按视口高度收紧上下留白，桌面端正好一屏（100svh） ---------- */
+  .index{padding-top:clamp(64px,min(8vw,9svh),120px);padding-bottom:clamp(72px,min(9vw,10svh),130px)}
+  .controls{margin-top:clamp(32px,min(4.5vw,4svh),52px)}
+  .spread{margin-top:clamp(28px,min(4vw,3.4svh),44px)}
+  @media (min-width:901px){.index{min-height:100svh}}
   /* ---------- 专项词库页（主界面第三屏，与第一版各屏一致：整屏一页） ---------- */
   .topics{min-height:100svh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);padding:clamp(64px,8vw,120px) var(--pad) clamp(72px,9vw,130px)}
   .topics-head{max-width:64ch}
