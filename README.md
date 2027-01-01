@@ -70,4 +70,4 @@ assets/apple-touch-icon.png  添加到主屏幕时的图标（180）
 
 ## 许可
 
-页面代码以 [Apache License 2.0](LICENSE) 发布。课本封面、视频内容与专项词条内容的权利归各自权利人。
+页面代码以 [Apache License 2.0](LICENSE) 发布，Copyright 2026-2027 han-yi794。课本封面、视频内容与专项词条内容的权利归各自权利人。
